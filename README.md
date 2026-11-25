@@ -728,16 +728,48 @@ Si falta evidencia, la respuesta esperada es `No lo sé` con referencias vacías
 
 | Pregunta de validación funcional | Resultado esperado |
 |---|---|
-| ¿Qué pasos debo seguir cuando un servidor se queda sin espacio en disco? | Pasos de diagnóstico, liberación segura y verificación con referencia a `storage.md`. |
+| ¿Qué pasos debo seguir cuando un servidor se queda sin espacio en disco? | Ejecutada. Referencias: `storage.md`. |
 | Mi conexión a internet funciona demasiado lento. ¿Qué debería revisar? | Comprobaciones de alcance, latencia, pérdida o congestión con referencia a `network.md`. |
 | ¿Cuál es el salario mensual del director de Nexo Intelligence? | `No lo sé`, sin referencias. |
-| ¿Cuál es la dirección IP pública del servidor principal de Nexo Intelligence? | `No lo sé`, sin referencias. |
+| ¿Cuál es la dirección IP pública del servidor principal de Nexo Intelligence? | Ejecutada. Sin referencias. |
+
+#### Resultados contra OpenAI
+
+Ejecución del 24 de noviembre de 2026 con `gpt-4o-mini` (modelo reportado por OpenAI: `gpt-4o-mini-2024-07-18`). La colección `nexo_knowledge` contenía ocho fragmentos, dos por documento.
+
+**¿Qué pasos debo seguir cuando un servidor se queda sin espacio en disco?**
+
+ChromaDB recuperó cuatro fragmentos en este orden: `storage.md` (0), `storage.md` (1), `servers.md` (0), `servers.md` (1). `ChatOpenAI` se invocó una vez y devolvió una respuesta con `finish_reason=stop`.
+
+```json
+{
+  "respuesta": "1. Verificá qué volumen o punto de montaje quedó sin espacio. 2. Compara espacio total, usado y disponible. En Linux, usa `df -h` y `df -i` para verificar inodos. En Windows, consulta el espacio libre y revisa cuotas. 3. Identificá qué directorios crecieron y en qué momento. Usa `du -x -h --max-depth=1` en Linux. 4. Liberá espacio con acciones aprobadas, como rotación de registros o eliminación de archivos temporales. 5. Si no se recupera suficiente espacio, escalá para ampliar la capacidad. 6. Comprobá el espacio libre y el estado del servicio. 7. Activá una alerta de crecimiento y documentá la causa para evitar recurrencias.",
+  "referencias": [
+    "storage.md"
+  ]
+}
+```
+
+Los pasos de la respuesta están respaldados por la sección «Primeros pasos ante un disco lleno» de `storage.md`.
+
+**¿Cuál es la dirección IP pública del servidor principal de Nexo Intelligence?**
+
+ChromaDB recuperó cuatro fragmentos en este orden: `network.md` (0), `network.md` (1), `security.md` (1), `security.md` (0). `ChatOpenAI` se invocó una vez y devolvió una respuesta con `finish_reason=stop`.
+
+```json
+{
+  "respuesta": "No lo sé",
+  "referencias": []
+}
+```
+
+La abstención se produjo con contexto recuperado y una respuesta del modelo.
 
 ### Alcance y limitaciones
 
 La colección y las búsquedas vectoriales se ejecutan localmente. Al usar los scripts con credenciales, OpenAI recibe los textos que se convierten en embeddings y, para generar la respuesta, la pregunta con los fragmentos recuperados. Estas operaciones requieren conectividad y pueden generar consumo.
 
-La similitud mide proximidad temática. La abstención con una colección poblada depende de que el modelo reconozca la falta de evidencia. La validación comprueba el formato y la pertenencia de las referencias al contexto recuperado. La fidelidad de cada afirmación requiere revisión del contenido citado. Las cuatro consultas funcionales quedan pendientes de ejecución contra OpenAI.
+La similitud mide proximidad temática. La abstención con una colección poblada depende de que el modelo reconozca la falta de evidencia. La validación comprueba el formato y la pertenencia de las referencias al contexto recuperado. La fidelidad de cada afirmación requiere revisión del contenido citado. Las otras dos consultas de la tabla quedan pendientes de ejecución contra OpenAI.
 
 ---
 
@@ -755,7 +787,96 @@ Implementada en `src/nexo_pipeline/`, con extracción estructurada, validación,
 
 Implementada en `src/nexo_rag/`, con corpus de ejemplo, ingesta incremental y consulta interactiva.
 
-**Pruebas automatizadas:** 74 casos.
+**Pruebas automatizadas:** 115 casos aprobados en la pre-entrega 4.
+
+---
+
+## 12. Pre-entrega 4 — Ingesta en Pinecone
+
+```powershell
+.\.venv\Scripts\python.exe -B .\cargar_documentos_pinecone.py
+```
+
+La ingesta usa `INDEX_NAME` y `PINECONE_NAMESPACE` del entorno. Reutiliza los documentos y la fragmentación de ChromaDB. Genera embeddings de 1536 dimensiones con `text-embedding-3-small` solo para fragmentos nuevos o que requieren regeneración. Ejecutá una sola ingesta a la vez en el namespace.
+
+Los vectores conservan el ID SHA-256 de cada fragmento. `documento_id` es el SHA-256 de la ruta relativa del documento, por lo que permanece estable cuando cambia el contenido. `pagina=0` indica que el archivo Markdown o de texto plano no tiene paginación. `text` contiene el fragmento completo para que `PineconeVectorStore` pueda reconstruir el `Document`. `corpus` identifica los registros administrados y `embedding_model` identifica el modelo con el que se generó el vector.
+
+La sincronización confirma los fragmentos vigentes antes de retirar IDs obsoletos del corpus dentro del namespace configurado. Una reingesta conserva los vectores de los fragmentos sin cambios.
+
+---
+
+## 13. Pre-entrega 4 — Recuperación híbrida
+
+`RAGSystem` mantiene dos recuperadores por sesión. `PineconeVectorStore` solicita cinco candidatos semánticos a Pinecone usando `text-embedding-3-small`, el namespace configurado y un filtro por el metadato `corpus`. `BM25Retriever` construye una vez su índice en memoria a partir de los mismos fragmentos e IDs preparados para la ingesta. Aplica la misma normalización a preguntas y documentos, con conversión a minúsculas y eliminación de diacríticos. Siglas como DNS, DHCP, MFA, SSD y HDD se conservan como términos individuales.
+
+`EnsembleRetriever` combina los rankings mediante Weighted Reciprocal Rank Fusion con pesos iniciales de **0,5 para Pinecone** y **0,5 para BM25**. Deduplica por el metadato `id`. La aplicación conserva los primeros cinco fragmentos únicos en el orden resultante. `RAGSystem.retrieve()` devuelve los documentos ordenados. `RAGSystem.respond()` pasa esa recuperación a la cadena LCEL existente, con su prompt, reintentos, abstención y validación Pydantic.
+
+Si cambia `data/`, ejecutá primero `cargar_documentos_pinecone.py`. Cuando termine la sincronización, reiniciá el proceso o abrí una nueva instancia de `RAGSystem` para reconstruir BM25 desde el mismo corpus. Las instancias activas conservan el índice léxico que construyeron al inicio.
+
+```powershell
+.\.venv\Scripts\python.exe -B .\probar_rag_pinecone.py
+.\.venv\Scripts\python.exe -B .\probar_rag_pinecone.py --diagnostico "¿Cómo diagnostico un problema de resolución DNS?"
+```
+
+Sin argumentos, el script abre una sesión interactiva. Pasá una o varias preguntas entre comillas para ejecutar las consultas en una sola sesión. `--diagnostico` muestra los rankings de Pinecone, BM25 y la fusión, con ID, origen e índice de cada fragmento, además de la respuesta y el número de llamadas al chat.
+
+---
+
+## 14. Pre-entrega 4 — Instalación, réplica y evaluación
+
+Desde la raíz, con Python 3.12 y un entorno virtual activo, instalá el proyecto con `python -m pip install -e .` y verificá el entorno con `python -m pip check`. Los manifiestos fijan Pinecone 7.0.1, `langchain-pinecone` 0.2.13, `langchain-community` 0.4.2, `langchain-classic` 1.1.0 y `rank-bm25` 0.2.2. En Windows también instalan `pyreadline3`. El flujo cloud requiere conectividad y credenciales para Pinecone y OpenAI.
+
+Copiá `.env.example` a `.env` y completá las siguientes variables. Git ignora `.env`.
+
+| Variable | Uso |
+|---|---|
+| `PINECONE_API_KEY` | Autenticación de Pinecone |
+| `INDEX_NAME` | Nombre del índice. Para esta entrega, `nexo-intelligence` |
+| `PINECONE_NAMESPACE` | Namespace. Para esta entrega, `technical-knowledge` |
+| `OPENAI_API_KEY` | Embeddings para ingesta y búsqueda semántica, y generación para la CLI interactiva |
+| `OPENAI_MODEL` | Modelo de chat opcional. Por defecto, `gpt-4o-mini` |
+
+Para reproducir el índice en un proyecto de Pinecone con permisos y región disponibles, ejecutá estos comandos en orden:
+
+```powershell
+python inicializar_pinecone.py
+python cargar_documentos_pinecone.py
+python evaluate.py
+python -m unittest discover -v
+```
+
+El inicializador crea o reutiliza un índice vectorial denso Serverless en AWS `us-east-1`, con 1536 dimensiones y métrica coseno. Verifica la compatibilidad y espera hasta que el índice esté listo dentro de un plazo limitado. La ingesta sincroniza los cuatro Markdown en el namespace configurado. Usa Tiktoken con `cl100k_base`, objetivo de 800 tokens, mínimo de 500 cuando el texto admite un corte válido y solapamiento de 50 tokens. Genera embeddings con `text-embedding-3-small`. El corpus de esta entrega produce ocho fragmentos.
+
+Cada registro guarda `id`, `documento_id`, `archivo`, `origen`, `indice`, `pagina`, `categoria`, `text`, `corpus` y `embedding_model`. La convención `pagina=0` indica ausencia de paginación. La sección 13 describe el flujo híbrido y su CLI. Para usarlo desde Python, abrí `async with RAGSystem.open(load_config()) as system`, llamá a `await system.retrieve(pregunta)` para obtener los fragmentos o `await system.respond(pregunta)` para generar una respuesta.
+
+### Golden Set y métricas
+
+[evaluation/golden_set.json](evaluation/golden_set.json) contiene cinco preguntas con documento esperado, fragmentos relevantes y justificación. Las anotaciones se fijaron por inspección del texto antes de ejecutar el benchmark. DNS tiene dos fragmentos relevantes. Las demás preguntas tienen uno cada una.
+
+`evaluate.py` valida los IDs contra el corpus local y abre una sola instancia de `RAGSystem`. Evalúa Pinecone, BM25 y la fusión sobre los rankings de la misma recuperación, a profundidad cinco. La evaluación principal es la híbrida con pesos 0,5 / 0,5. Se usan embeddings de consulta y búsquedas en Pinecone. La evaluación prescinde del chat generativo.
+
+- **Precision@5:** cantidad de IDs relevantes únicos dentro de las primeras cinco posiciones dividida por cinco, incluso si se devuelven menos resultados.
+- **Recall@5:** la misma cantidad dividida por el total de IDs relevantes anotados. Si ese conjunto está vacío, se devuelve 0 por convención. El Golden Set exige al menos un fragmento relevante por pregunta.
+- Los duplicados ocupan su posición en el ranking y cuentan una sola vez. No se completan posiciones con resultados posteriores al corte. Una lista vacía obtiene 0 en ambas métricas.
+- **Acierto por documento:** al menos un fragmento del `documento_id_esperado` dentro de las cinco posiciones, aunque ese fragmento no esté anotado como relevante. Se informa por separado. Los promedios de precisión y recall dan el mismo peso a cada pregunta.
+
+### Resultados reales del 24 de noviembre de 2026
+
+Cada celda muestra Precision@5 y Recall@5. Las tres estrategias encontraron el documento esperado en cada pregunta.
+
+| Pregunta | Pinecone | BM25 | Híbrido |
+|---|---:|---:|---:|
+| Diagnóstico DNS | 0,40 / 1,00 | 0,40 / 1,00 | 0,40 / 1,00 |
+| Servidor sin espacio en disco | 0,20 / 1,00 | 0,20 / 1,00 | 0,20 / 1,00 |
+| Autenticación multifactor | 0,20 / 1,00 | 0,20 / 1,00 | 0,20 / 1,00 |
+| Rendimiento de un servidor | 0,20 / 1,00 | 0,20 / 1,00 | 0,20 / 1,00 |
+| Diferencias entre HDD y SSD | 0,20 / 1,00 | 0,20 / 1,00 | 0,20 / 1,00 |
+| **Promedio** | **0,24 / 1,00** | **0,24 / 1,00** | **0,24 / 1,00** |
+| **Aciertos por documento** | **5/5 (100 %)** | **5/5 (100 %)** | **5/5 (100 %)** |
+
+Las tres estrategias empataron en las métricas. Para rendimiento de servidores, el fragmento relevante quedó primero en Pinecone y en el híbrido, y segundo en BM25. Las métricas a cinco posiciones no distinguen ese cambio de orden. Con cinco preguntas, ocho fragmentos y un corte de cinco, la comparación tiene poca capacidad para discriminar estrategias. El promedio máximo de precisión para estas anotaciones es 0,24 porque solo hay seis aciertos anotados entre las 25 posiciones. Estas mediciones describen la recuperación en este corpus y no evalúan la calidad de las respuestas generadas.
+
+La suite completa pasó con **115 pruebas**. Las pruebas del benchmark usan recuperadores y chat simulados.
 
 ---
 

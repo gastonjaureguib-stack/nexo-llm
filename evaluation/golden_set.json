@@ -1,0 +1,48 @@
+[
+  {
+    "id": "dns",
+    "pregunta": "¿Cómo diagnosticar un problema de resolución DNS?",
+    "documento_id_esperado": "9a7d1480eb080d0d7a18d054b876cc134030c4691a6d0ca9299cb75ed75b70b1",
+    "fragmentos_relevantes": [
+      "14fdc19468136dc5058d29bd26272ceb205f2af42557baf03cc86bc66c6b1d96",
+      "9dda0143ed05100379053d55e44e9514264ef7e249c2606300798bfe1fefeb84"
+    ],
+    "justificacion": "El fragmento 0 explica pruebas por IP y nombre, cómo consultar al resolvedor y distinguir un registro inexistente de un timeout. El fragmento 1 aporta una prueba complementaria al comparar tiempos de resolución, conexión y transferencia."
+  },
+  {
+    "id": "disco-lleno",
+    "pregunta": "¿Qué medidas deben tomarse cuando un servidor se queda sin espacio en disco?",
+    "documento_id_esperado": "1cd507f05e4d59889106243aa61f4e03aab7a1c230449ca9a66e72b05fd314cf",
+    "fragmentos_relevantes": [
+      "550b24d3694152e35dc6f859c1df72c04e5d3ff12ed85aaa3035b0c08617d169"
+    ],
+    "justificacion": "El fragmento 0 describe cómo identificar el volumen, revisar uso e inodos, liberar espacio de forma controlada y verificar la recuperación."
+  },
+  {
+    "id": "mfa",
+    "pregunta": "¿Qué función cumple la autenticación multifactor?",
+    "documento_id_esperado": "013c61324be8fda276a6b1616cea08c1bd56a8e03c5b37d767ad4eb7d4dc3d46",
+    "fragmentos_relevantes": [
+      "2f22a10d5baeb8833b06c24174ab6df9912c37473e7f97b5e8897ddf83838379"
+    ],
+    "justificacion": "El fragmento 0 explica que MFA combina factores distintos, como algo que la persona conoce y un dispositivo que posee."
+  },
+  {
+    "id": "rendimiento-servidor",
+    "pregunta": "¿Qué recursos deben monitorearse para detectar problemas de rendimiento en un servidor?",
+    "documento_id_esperado": "88da8103f2605fc262803a747c8336b1b193d926a99b341f87736a88265c87f1",
+    "fragmentos_relevantes": [
+      "3047df6dd0ab68a11cfd9988f07cc0d72bcaed3ce8edba7b3aa1b97c51f63342"
+    ],
+    "justificacion": "El fragmento 0 enumera señales concretas para CPU, memoria, almacenamiento y red."
+  },
+  {
+    "id": "hdd-ssd",
+    "pregunta": "¿Qué diferencias existen entre los discos HDD y SSD?",
+    "documento_id_esperado": "1cd507f05e4d59889106243aa61f4e03aab7a1c230449ca9a66e72b05fd314cf",
+    "fragmentos_relevantes": [
+      "550b24d3694152e35dc6f859c1df72c04e5d3ff12ed85aaa3035b0c08617d169"
+    ],
+    "justificacion": "El fragmento 0 distingue partes mecánicas y memoria flash, compara capacidad por costo y latencia, y enumera criterios de elección."
+  }
+]

@@ -172,6 +172,7 @@ class TestHybridRetriever(unittest.IsolatedAsyncioTestCase):
         index = client.IndexAsyncio(host="https://example.invalid")
         model = SimpleNamespace(aembed_query=AsyncMock(return_value=[0.1] * 1536))
         session_open = True
+        close_index_session = index._api_client.close
 
         async def query(**kwargs):
             self.assertTrue(session_open)
@@ -181,6 +182,7 @@ class TestHybridRetriever(unittest.IsolatedAsyncioTestCase):
 
         async def close():
             nonlocal session_open
+            await close_index_session()
             session_open = False
 
         with (

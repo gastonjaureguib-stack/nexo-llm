@@ -598,7 +598,8 @@ El proyecto utiliza `unittest` y herramientas de simulación para verificar el c
 Desde la raíz del proyecto, después de instalarlo en modo editable con el intérprete del entorno virtual:
 
 ```bash
-python -m unittest discover -v
+python -m unittest discover -s tests -t . -p "test_*.py" -v
+python -m pytest -q
 ```
 
 Las pruebas funcionan sin archivo `.env` ni claves de API. Los SDK se simulan en las pruebas de los clientes. La prueba de integración del pipeline usa un transporte HTTP en memoria. Las pruebas del RAG usan ChromaDB real en directorios temporales, embeddings deterministas y respuestas de chat simuladas. Durante las pruebas del pipeline y del RAG se desactiva el trazado externo.
@@ -839,11 +840,19 @@ Copiá `.env.example` a `.env` y completá las siguientes variables. Git ignora 
 Para reproducir el índice en un proyecto de Pinecone con permisos y región disponibles, ejecutá estos comandos en orden:
 
 ```powershell
+python -m pip install -e ".[dev]"
+python -m pip check
 python inicializar_pinecone.py
 python cargar_documentos_pinecone.py
+python probar_rag_pinecone.py --diagnostico "¿Cómo diagnostico un problema de resolución DNS?"
 python evaluate.py
-python -m unittest discover -v
+python -m unittest discover -s tests -t . -p "test_*.py" -v
+python -m pytest -q
 ```
+
+Usá un proyecto de Pinecone donde puedas crear el índice en AWS `us-east-1`. La inicialización solo requiere acceso a Pinecone. La ingesta y la evaluación usan embeddings de OpenAI. La consulta diagnóstica además solicita una respuesta al modelo de chat. Al repetir el procedimiento contra el mismo índice, conservá el corpus y el namespace para que la ingesta pueda reutilizar los embeddings. El primer uso de `cl100k_base` puede descargar su vocabulario.
+
+Las pruebas usan `unittest` como framework principal. Pytest recolecta las mismas clases, con `tests/` y `src/` configurados en `pyproject.toml`. El extra `dev` instala pytest y el transporte HTTP de pruebas. Ambos también figuran en `requirements.txt` para el evaluador.
 
 El inicializador crea o reutiliza un índice vectorial denso Serverless en AWS `us-east-1`, con 1536 dimensiones y métrica coseno. Verifica la compatibilidad y espera hasta que el índice esté listo dentro de un plazo limitado. La ingesta sincroniza los cuatro Markdown en el namespace configurado. Usa Tiktoken con `cl100k_base`, objetivo de 800 tokens, mínimo de 500 cuando el texto admite un corte válido y solapamiento de 50 tokens. Genera embeddings con `text-embedding-3-small`. El corpus de esta entrega produce ocho fragmentos.
 
@@ -878,7 +887,91 @@ Las tres estrategias empataron en las métricas. Para rendimiento de servidores,
 
 La suite completa pasó con **115 pruebas**. Las pruebas del benchmark usan recuperadores y chat simulados.
 
+La revalidación del **30 de noviembre de 2026** ejecutó `python evaluate.py` contra el índice existente. Las tres estrategias volvieron a obtener **Precision@5 = 0,24**, **Recall@5 = 1,00** y **5/5 documentos esperados**. Por pregunta, DNS obtuvo 0,40 de precisión y las otras cuatro, 0,20. El recall fue 1,00 en cada caso. El ranking puede cambiar entre evaluaciones. En esta ejecución el fragmento relevante de rendimiento quedó en segunda posición con BM25 y en primera con Pinecone y con la fusión.
+
 ---
+
+## 15. Pre-entrega 5 — Agente cíclico de soporte técnico
+
+El agente responde consultas conversacionales y usa el corpus de soporte cuando necesita evidencia. El modelo decide si llama a una herramienta a partir de la consulta y del historial. Los mensajes del usuario, las llamadas, sus resultados y la respuesta se guardan mediante `MessagesState`.
+
+```mermaid
+flowchart LR
+    S([START]) --> M[Nodo del modelo con bind_tools]
+    M --> C{tools_condition}
+    C -->|Hay llamadas| T[ToolNode]
+    T -->|Resultados o errores recuperables| M
+    C -->|Sin llamadas| E([END])
+    M -.-> DB[(AsyncSqliteSaver)]
+    T -.-> DB
+```
+
+- `buscar_documentacion(consulta)` usa `RAGSystem.retrieve()`. Devuelve hasta cinco referencias del corpus vigente con ID, origen, índice, títulos de sección y un extracto de hasta 180 caracteres. Abre Pinecone de forma diferida y reutiliza la sesión mientras la CLI sigue abierta.
+- `consultar_fragmento(fragmento_id)` obtiene el fragmento del corpus local por su ID SHA-256 y devuelve hasta 6000 caracteres. Un fragmento mayor se marca como parcial. Un ID inválido o inexistente genera una observación de error. La herramienta trabaja con IDs y un mapa de fragmentos en memoria.
+
+Tras cada ejecución de herramientas, el modelo recibe el resultado y puede reformular la búsqueda, leer otro fragmento, pedir una aclaración, abstenerse o responder. Los errores recuperables vuelven como mensajes de herramienta. El límite del grafo es de **10 pasos**. Si se alcanza, el turno termina con un mensaje controlado y conserva la posibilidad de continuar la sesión.
+
+### Instalación y ejecución
+
+Desde la raíz, creá y activá un entorno virtual de Python 3.12 o superior. Los ejemplos usan PowerShell.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+python -m pip check
+```
+
+Configurá `OPENAI_API_KEY` y, opcionalmente, `OPENAI_MODEL` en `.env` según `.env.example`. Para búsquedas técnicas configurá también `PINECONE_API_KEY`, `INDEX_NAME` y `PINECONE_NAMESPACE`, y completá la inicialización e ingesta de la sección 14. El modelo por defecto es `gpt-4o-mini`. Usá un modelo compatible con llamadas a herramientas. La CLI consulta el índice existente y la recuperación no realiza escrituras en Pinecone.
+
+```powershell
+python probar_agente.py --thread-id demo --trace "Hola, ¿qué podés hacer?"
+python probar_agente.py --thread-id demo --trace "¿Qué pasos indica la documentación para diagnosticar un problema de resolución DNS? Citá el fragmento y los comandos exactos."
+python probar_agente.py --thread-id demo --trace "¿Cuál fue el problema técnico que te consulté?"
+python probar_agente.py --thread-id otra --trace "¿Cuál fue el problema técnico que te consulté?"
+python probar_agente.py --thread-id soporte --db sesiones/soporte.sqlite3 --trace
+```
+
+Sin pregunta posicional, la CLI abre una sesión interactiva. Escribí `salir` para cerrarla. Omitir `--thread-id` genera uno nuevo. Para reanudar una sesión después de reiniciar el programa, usá el mismo `--thread-id` y la misma base. Para probar un resultado incompleto podés preguntar por un tema técnico que el corpus no desarrolla, como la configuración de DNS sobre HTTPS.
+
+### Memoria y trazas
+
+`AsyncSqliteSaver` guarda los checkpoints en `.nexo_agent/memoria.sqlite3` por defecto. `--db` acepta rutas relativas dentro de `.nexo_agent/`. La conexión se cierra al salir. El grafo conserva los últimos seis turnos en el estado activo y recorta por turnos completos para mantener juntos los mensajes de llamada y respuesta. Los checkpoints históricos siguen ocupando espacio en SQLite. Para sesiones concurrentes de producción, SQLite tiene un único escritor a la vez y requiere gestionar por separado retención, concurrencia y acceso por usuario.
+
+Con `--trace`, cada turno genera un JSON en `.nexo_agent/traces/`. Contiene `run_id`, `thread_id` y eventos ordenados con pregunta, llamadas, argumentos, IDs correlacionados, resultados, errores y respuesta. Solo registra acciones y resultados observables. El código redacta claves conocidas y campos sensibles comunes. Revisá igualmente las trazas antes de compartirlas. El directorio local, las bases y sus archivos auxiliares están ignorados por Git.
+
+### Validación
+
+```powershell
+python -m unittest discover -s tests -t . -p "test_*.py" -v
+python -m pytest -q
+python evaluate.py
+```
+
+Las pruebas automatizadas del agente usan un modelo y un recuperador simulados. Prueban llamadas consecutivas, recuperación ante errores, resultados parciales, límites, reanudación con SQLite tras cerrar y reabrir la conexión, y aislamiento entre sesiones. Una ejecución real con OpenAI y Pinecone se verifica por separado mediante los IDs correlacionados de las operaciones que el propio modelo solicitó.
+
+El 30 de noviembre de 2026 aprobaron **127 casos** con `unittest` y **127 casos y 55 subtests** con pytest. Incluyen los 115 casos anteriores y 12 del agente. `pip check` no detectó conflictos. Se conserva la advertencia de deprecación de `langchain-community`.
+
+#### Aceptación con OpenAI y Pinecone
+
+| Caso | Resultado observado |
+|---|---|
+| Saludo | Respuesta directa, sin llamadas a herramientas. |
+| Diagnóstico DNS | El modelo buscó documentación y, tras recibir los resultados, abrió `network.md` fragmento 0 con `consultar_fragmento`. La respuesta explicó las pruebas por etapas y distinguió los comandos inferidos del texto de la fuente. |
+| Evidencia insuficiente | Para DNS sobre HTTPS, el modelo reformuló la búsqueda y explicó qué información faltaba para indicar la configuración. |
+| Reanudación | En otro proceso, el mismo `thread_id` y la misma base recuperaron el nombre ficticio «Faro Violeta». |
+| Aislamiento | En un proceso con otro `thread_id` y la misma base, el modelo indicó que no disponía de ese dato. |
+
+La [traza pública de diagnóstico DNS](examples/agent_trace.json) es una copia de la ejecución real controlada **anterior al último ajuste del prompt**. Sus seis eventos registran pregunta, búsqueda, resultados de búsqueda, lectura de fragmento, resultado de lectura y respuesta. Los IDs de llamada correlacionan cada operación con su resultado.
+
+#### Validación posterior al último ajuste del prompt
+
+| Caso | Resultado observado en una sesión nueva |
+|---|---|
+| Diagnóstico DNS | El modelo hizo una búsqueda y leyó `network.md`, fragmento 0. Describió la secuencia documentada, citó el origen y el índice, y aclaró que el fragmento no enumera comandos específicos. El turno terminó sin búsquedas ni lecturas repetidas. |
+| DNS sobre HTTPS (DoH) | Ante evidencia insuficiente, el modelo ejecutó tres búsquedas equivalentes que devolvieron los mismos cinco candidatos y leyó esos cinco fragmentos dos veces. El límite de 10 pasos interrumpió el ciclo y devolvió una respuesta controlada que pidió reformular o priorizar parte de la consulta. En esa ejecución el turno terminó sin una respuesta técnica sobre DoH. |
+
+Las instrucciones del prompt reducen el riesgo de atribuir información sin respaldo y orientan al modelo a reutilizar evidencia. Por sí solas no garantizan eliminar alucinaciones ni llamadas redundantes. Una mejora futura sería deduplicar las llamadas por turno.
 
 ## Autor
 

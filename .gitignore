@@ -17,6 +17,7 @@ build/
 dist/
 
 vectorstore/
+.nexo_agent/
 .cache/
 .pytest_cache/
 .mypy_cache/
